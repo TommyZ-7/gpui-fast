@@ -1,0 +1,7 @@
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = [ "rustfmt", "clippy", "rust-analyzer", "rust-src" ]
+targets = [
+    "wasm32-unknown-unknown", # gpui on the web
+]

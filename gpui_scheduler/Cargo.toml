@@ -1,0 +1,58 @@
+# Modified by Longbridge for gpui-fast publication.
+[package]
+name = "gpui-fast-scheduler"
+version = "0.1.23"
+edition = "2024"
+publish = ["crates-io"]
+license = "Apache-2.0"
+description = "gpui_scheduler: GPUI with gpui-fast rendering and layout optimizations"
+repository = "https://github.com/longbridge/gpui-fast"
+readme = "README.md"
+documentation = "https://docs.rs/gpui-fast-scheduler/0.1.23/gpui_scheduler/"
+autoexamples = false
+autobenches = false
+autotests = false
+authors = ["Longbridge"]
+include = ["/src/**", "/resources/**", "/build.rs", "/Cargo.toml", "/README.md", "/LICENSE", "/NOTICE"]
+
+[lib]
+path = "src/gpui_scheduler.rs"
+doctest = false
+name = "gpui_scheduler"
+
+[features]
+test-support = []
+wasm-threads = ["dep:wasm_thread", "flume/spin"]
+
+[dependencies.async-task]
+version = "4.8.0"
+
+[dependencies.backtrace]
+version = "0.3"
+
+[dependencies.flume]
+version = "0.12"
+default-features = false
+features = ["async"]
+
+[dependencies.futures]
+version = "0.3.34"
+
+[dependencies.parking_lot]
+version = "0.12.1"
+
+[dependencies.rand]
+version = "0.9"
+default-features = false
+features = ["std", "std_rng", "os_rng"]
+
+[dependencies.web-time]
+version = "1.1.0"
+
+[target."cfg(target_family = \"wasm\")".dependencies.wasm_thread]
+version = "0.3"
+features = ["es_modules"]
+optional = true
+
+[lints.rust.unexpected_cfgs]
+level = "allow"

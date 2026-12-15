@@ -1,0 +1,85 @@
+# Modified by Longbridge for gpui-fast publication.
+[package]
+name = "gpui-fast-platform"
+version = "0.1.23"
+edition = "2024"
+publish = ["crates-io"]
+license = "Apache-2.0"
+description = "gpui_platform: GPUI with gpui-fast rendering and layout optimizations"
+repository = "https://github.com/longbridge/gpui-fast"
+readme = "README.md"
+documentation = "https://docs.rs/gpui-fast-platform/0.1.23/gpui_platform/"
+autoexamples = false
+autobenches = false
+autotests = false
+authors = ["Longbridge"]
+include = ["/src/**", "/resources/**", "/build.rs", "/Cargo.toml", "/README.md", "/LICENSE", "/NOTICE"]
+
+[lib]
+path = "src/gpui_platform.rs"
+test = false
+doctest = false
+name = "gpui_platform"
+
+[features]
+default = ["multithreaded"]
+multithreaded = ["gpui_platform_web/multithreaded"]
+bench-support = ["gpui/bench-support", "gpui_platform_macos/bench-support", "gpui_platform_windows/bench-support", "gpui_renderer_wgpu/bench-support", "headless-renderer", "text-system"]
+font-kit = ["gpui_platform_macos/font-kit"]
+headless-renderer = ["gpui/headless-renderer", "gpui_platform_macos/headless-renderer", "gpui_platform_windows/headless-renderer", "gpui_renderer_wgpu/headless-renderer"]
+inspector = ["gpui/inspector"]
+text-system = ["font-kit", "gpui_renderer_wgpu"]
+test-support = ["gpui/test-support", "gpui_platform_macos/test-support", "gpui_platform_windows/test-support", "gpui_renderer_wgpu/test-support", "headless-renderer", "text-system"]
+runtime_shaders = ["gpui_platform_macos/runtime_shaders", "gpui_platform_ios/runtime_shaders"]
+windows-manifest-provided-by-host = ["gpui_platform_windows/windows-manifest-provided-by-host"]
+wayland = ["gpui_platform_linux/wayland"]
+x11 = ["gpui_platform_linux/x11"]
+
+[dependencies.anyhow]
+version = "1.0.86"
+
+[dependencies.gpui]
+default-features = false
+package = "gpui-fast"
+version = "^0.1.23"
+path = "../gpui"
+
+[target."cfg(target_os = \"macos\")".dependencies.gpui_platform_macos]
+default-features = false
+package = "gpui-fast-macos"
+version = "^0.1.23"
+path = "../gpui_platform_macos"
+
+[target."cfg(target_os = \"ios\")".dependencies.gpui_platform_ios]
+package = "gpui-fast-ios"
+version = "^0.1.23"
+path = "../gpui_platform_ios"
+
+[target."cfg(target_os = \"windows\")".dependencies.gpui_platform_windows]
+package = "gpui-fast-windows"
+version = "^0.1.23"
+path = "../gpui_platform_windows"
+
+[target."cfg(all(any(target_os = \"linux\", target_os = \"freebsd\"), not(target_env = \"ohos\")))".dependencies.gpui_platform_linux]
+default-features = false
+package = "gpui-fast-linux"
+version = "^0.1.23"
+path = "../gpui_platform_linux"
+
+[target."cfg(target_os = \"linux\")".dependencies.gpui_renderer_wgpu]
+optional = true
+package = "gpui-fast-wgpu"
+version = "^0.1.23"
+path = "../gpui_renderer_wgpu"
+
+[target."cfg(target_family = \"wasm\")".dependencies.gpui_platform_web]
+default-features = false
+package = "gpui-fast-web"
+version = "^0.1.23"
+path = "../gpui_platform_web"
+
+[target."cfg(target_family = \"wasm\")".dependencies.console_error_panic_hook]
+version = "0.1.7"
+
+[lints.rust.unexpected_cfgs]
+level = "allow"
