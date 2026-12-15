@@ -95,7 +95,6 @@ optional = true
 [dependencies.gpui_macros]
 package = "gpui-fast-macros"
 version = "^0.1.23"
-path = "../gpui_macros"
 
 [dependencies.gpui_shared_string]
 package = "gpui_shared_string"
@@ -166,7 +165,6 @@ version = "=0.3.0"
 [dependencies.gpui_scheduler]
 package = "gpui-fast-scheduler"
 version = "^0.1.23"
-path = "../gpui_scheduler"
 
 [dependencies.resvg]
 version = "0.49"

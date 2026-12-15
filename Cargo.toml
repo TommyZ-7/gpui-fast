@@ -6,6 +6,8 @@ members = ["gpui_scheduler", "gpui_macros", "gpui", "gpui_platform_apple", "gpui
 # packages back to the workspace members so `cargo test` uses one copy.
 [patch.crates-io]
 gpui-fast = { path = "gpui" }
+gpui-fast-macros = { path = "gpui_macros" }
+gpui-fast-scheduler = { path = "gpui_scheduler" }
 gpui-fast-wgpu = { path = "gpui_renderer_wgpu" }
 gpui-fast-windows = { path = "gpui_platform_windows" }
 gpui-fast-d3d11 = { path = "gpui_renderer_d3d11" }
