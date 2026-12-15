@@ -18,8 +18,8 @@ use gpui::{
 };
 
 const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
-    width: DevicePixels(1024),
-    height: DevicePixels(1024),
+    width: DevicePixels(1536),
+    height: DevicePixels(1536),
 };
 
 const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
