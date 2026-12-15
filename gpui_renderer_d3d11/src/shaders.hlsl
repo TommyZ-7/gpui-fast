@@ -1441,3 +1441,91 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
     color.a *= input.opacity * saturate(0.5 - distance);
     return color;
 }
+
+/*
+**
+**              Polychrome array sprites (BC7 / RGBA8 Texture2DArray)
+**
+*/
+
+Texture2DArray<float4> t_sprite_array : register(t6);
+
+struct PolychromeArraySpriteFragmentInput {
+    nointerpolation uint sprite_id: TEXCOORD0;
+    float4 position: SV_Position;
+    float2 tile_position: POSITION;
+    nointerpolation float opacity: TEXCOORD1;
+    nointerpolation float4 tile_texel_centers: TEXCOORD2;
+    nointerpolation uint layer: TEXCOORD3;
+    nointerpolation uint rotation: TEXCOORD4;
+};
+
+float4 array_tile_texel_centers(AtlasTile tile) {
+    uint width = 0;
+    uint height = 0;
+    uint elements = 0;
+    t_sprite_array.GetDimensions(width, height, elements);
+    float2 array_size = float2(width, height);
+    float2 display_size = tile.padding == 1u ? array_size.yx : array_size;
+    float2 first = float2(tile.bounds.origin) + 0.5;
+    float2 last = float2(tile.bounds.origin) + float2(tile.bounds.size) - 0.5;
+    return float4(first, last) / display_size.xyxy;
+}
+
+float2 to_array_tile_position(float2 unit_vertex, AtlasTile tile) {
+    uint width = 0;
+    uint height = 0;
+    uint elements = 0;
+    t_sprite_array.GetDimensions(width, height, elements);
+    float2 array_size = float2(width, height);
+    float2 display_size = tile.padding == 1u ? array_size.yx : array_size;
+    return (float2(tile.bounds.origin) + unit_vertex * float2(tile.bounds.size))
+        / display_size;
+}
+
+PolychromeArraySpriteFragmentInput polychrome_array_sprite_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {
+    float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+    uint sprite_id = batch_start_index + instance_id;
+    PolychromeSprite sprite = poly_sprites[sprite_id];
+    ClippedVertex vertex = clip_to_mask(unit_vertex, sprite.bounds, sprite.content_mask);
+    float4 device_position = to_device_position_impl(vertex.position);
+    float2 tile_position = to_array_tile_position(vertex.unit_vertex, sprite.tile);
+
+    PolychromeArraySpriteFragmentInput output;
+    output.position = device_position;
+    output.tile_position = tile_position;
+    bool simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u;
+    output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
+    output.opacity = sprite.opacity;
+    output.tile_texel_centers = array_tile_texel_centers(sprite.tile);
+    output.layer = sprite.tile.tile_id;
+    output.rotation = sprite.tile.padding;
+    return output;
+}
+
+float2 rotate_array_uv(float2 uv, uint rotation) {
+    if (rotation == 1u) {
+        // The stored layer was rotated 90° counter-clockwise before upload,
+        // so its inverse maps display (u, v) to stored (v, 1 - u).
+        return float2(uv.y, 1.0f - uv.x);
+    }
+    return uv;
+}
+
+float4 polychrome_array_sprite_fragment(PolychromeArraySpriteFragmentInput input): SV_Target {
+    float2 tile_position = clamp(
+        input.tile_position, input.tile_texel_centers.xy, input.tile_texel_centers.zw);
+    float2 uv = rotate_array_uv(tile_position, input.rotation);
+    float4 color = t_sprite_array.Sample(s_sprite, float3(uv, float(input.layer)));
+    if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
+        return float4(color.rgb, color.a * input.opacity);
+    }
+
+    PolychromeSprite sprite = poly_sprites[input.sprite_id];
+    if (sprite.grayscale != 0u) {
+        color.rgb = dot(color.rgb, GRAYSCALE_FACTORS);
+    }
+    float distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+    color.a *= input.opacity * saturate(0.5 - distance);
+    return color;
+}

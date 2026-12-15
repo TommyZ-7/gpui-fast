@@ -11,12 +11,13 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use gpui::{
-    AtlasKey, AtlasTile, Bounds, ContentMask, Corners, DevicePixels, Edges, FontId, GlyphId, Hsla,
-    ImageId, LayerFrame, LayerKey, MonochromeSprite, PaintedPath, PathBuilder, PlatformAtlas,
-    PolychromeSprite, Quad, RenderGlyphParams, RenderImageParams, Rgba, ScaledPixels, Scene,
-    SceneLayers, Shadow, Size, SubpixelSprite, TileCoord, TransformationMatrix, Underline,
-    layer_tile_id, layer_tile_texture_id, linear_color_stop, linear_gradient, point, px, rgba,
-    size,
+    AtlasKey, AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, ContentMask, Corners,
+    DevicePixels, Edges, FontId, GlyphId, Hsla, ImageId, LayerFrame, LayerKey, MonochromeSprite,
+    PaintedPath, PathBuilder, PlatformAtlas, PolychromeSprite, Quad, RenderGlyphParams,
+    RenderImageParams, Rgba, ScaledPixels, Scene, SceneLayers, Shadow, Size, SubpixelSprite,
+    TextureArrayFormat, TextureArrayId, TextureArrayPlatform, TileCoord, TileId,
+    TransformationMatrix, Underline, layer_tile_id, layer_tile_texture_id, linear_color_stop,
+    linear_gradient, point, px, rgba, size,
 };
 
 use crate::WgpuAtlas;
@@ -860,6 +861,7 @@ pub(super) struct Harness {
     instance_alignment: u64,
     state: FrameState,
     dynamic_textures: crate::fast::dynamic_textures::TextureStore,
+    texture_arrays: Arc<crate::fast::texture_arrays::TextureArrayStore>,
     dual_source_blending: bool,
 }
 
@@ -900,7 +902,12 @@ impl Harness {
         })?;
 
         let rendering_params = RenderingParameters::new();
-        let bind_group_layouts = WgpuRendererCore::create_bind_group_layouts(&device, false);
+        let texture_arrays = crate::fast::texture_arrays::init(&device, &queue, false);
+        let bind_group_layouts = WgpuRendererCore::create_bind_group_layouts(
+            &device,
+            false,
+            texture_arrays.layout(),
+        );
         let pipelines = WgpuRendererCore::create_pipelines(
             &device,
             &bind_group_layouts,
@@ -946,6 +953,7 @@ impl Harness {
             instance_alignment,
             state: FrameState::default(),
             dynamic_textures: crate::fast::dynamic_textures::TextureStore::default(),
+            texture_arrays,
             dual_source_blending,
         })
     }
@@ -1041,6 +1049,7 @@ impl FrameHost for Harness {
     fn target(&self) -> Result<FrameTarget<'_>> {
         Ok(FrameTarget {
             dynamic_textures: &self.dynamic_textures,
+            texture_arrays: &self.texture_arrays,
             device: &self.device,
             queue: &self.queue,
             pipelines: &self.pipelines,
@@ -1131,4 +1140,225 @@ pub(super) fn read_back(
         }
     }
     pixels
+}
+
+#[test]
+fn texture_array_layers_sample_their_own_contents() {
+    let Some(mut harness) = Harness::new() else {
+        return;
+    };
+    let id = TextureArrayId::from_atlas_texture_id(AtlasTextureId {
+        index: 0xD000_0000 + 4_242,
+        kind: AtlasTextureKind::Polychrome,
+    })
+    .expect("array id");
+    let array_size = device_size(8, 8);
+    let format = TextureArrayFormat::Bc7RgbaUnorm;
+    if harness
+        .texture_arrays
+        .create_texture(id, array_size, 2, format)
+        .is_err()
+    {
+        return;
+    }
+    harness
+        .texture_arrays
+        .upload_layer(id, 0, &[0u8; 64])
+        .expect("layer 0");
+    harness
+        .texture_arrays
+        .upload_layer(id, 1, &[0xffu8; 64])
+        .expect("layer 1");
+
+    let scene = |layer: u32| {
+        let mut scene = Scene::default();
+        scene.insert_primitive(PolychromeSprite {
+            order: 0,
+            pad: 1,
+            grayscale: false.into(),
+            opacity: 1.,
+            bounds: sp(0., 0., 32., 32.),
+            content_mask: no_mask(),
+            corner_radii: Corners::default(),
+            tile: AtlasTile {
+                texture_id: id.atlas_texture_id(),
+                tile_id: TileId(layer),
+                padding: 0,
+                bounds: Bounds {
+                    origin: point(DevicePixels(0), DevicePixels(0)),
+                    size: array_size,
+                },
+            },
+        });
+        scene
+    };
+
+    let target = gpui::size(DevicePixels(32), DevicePixels(32));
+    let clear = Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 255.0,
+    };
+    let layer_zero = harness.render(&scene(0), target, clear);
+    let layer_one = harness.render(&scene(1), target, clear);
+    assert_ne!(
+        layer_zero, layer_one,
+        "the sampled layer must select the uploaded contents"
+    );
+}
+
+const ROTATION_FIXTURE: [u8; 64] = [
+    48, 255, 3, 0, 192, 255, 175, 170, 170, 170, 74, 146, 36, 73, 146, 36, 48, 255, 255, 15, 0, 0,
+    172, 170, 170, 170, 74, 146, 36, 73, 146, 36, 48, 255, 3, 240, 63, 0, 172, 170, 170, 170, 74,
+    146, 36, 73, 146, 36, 225, 255, 255, 255, 255, 255, 255, 255, 255, 255, 47, 41, 73, 146, 36,
+    73,
+];
+
+#[test]
+fn texture_array_rotation_restores_the_display_orientation() {
+    fn render(padding: u32) -> Vec<u8> {
+        let Some(mut harness) = Harness::new() else {
+            return Vec::new();
+        };
+        let id = TextureArrayId::from_atlas_texture_id(AtlasTextureId {
+            index: 0xD000_0000 + 4_243,
+            kind: AtlasTextureKind::Polychrome,
+        })
+        .expect("array id");
+        let array_size = device_size(8, 8);
+        if harness
+            .texture_arrays
+            .create_texture(id, array_size, 1, TextureArrayFormat::Bc7RgbaUnorm)
+            .is_err()
+        {
+            return Vec::new();
+        }
+        harness
+            .texture_arrays
+            .upload_layer(id, 0, &ROTATION_FIXTURE)
+            .expect("layer");
+        let mut scene = Scene::default();
+        scene.insert_primitive(PolychromeSprite {
+            order: 0,
+            pad: 1,
+            grayscale: false.into(),
+            opacity: 1.,
+            bounds: sp(0., 0., 32., 32.),
+            content_mask: no_mask(),
+            corner_radii: Corners::default(),
+            tile: AtlasTile {
+                texture_id: id.atlas_texture_id(),
+                tile_id: TileId(0),
+                padding,
+                bounds: Bounds {
+                    origin: point(DevicePixels(0), DevicePixels(0)),
+                    size: array_size,
+                },
+            },
+        });
+        harness.render(
+            &scene,
+            gpui::size(DevicePixels(32), DevicePixels(32)),
+            Rgba {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 255.0,
+            },
+        )
+    }
+
+    let normal = render(0);
+    let rotated = render(1);
+    if normal.is_empty() || rotated.is_empty() {
+        return;
+    }
+    let normal_top_left = pixel(&normal, 32, 8, 8);
+    let normal_bottom_left = pixel(&normal, 32, 8, 24);
+    let rotated_top_left = pixel(&rotated, 32, 8, 8);
+    assert!(
+        normal_top_left[0] > 128 && normal_top_left[1] < 128,
+        "normal top-left is red: {normal_top_left:?}"
+    );
+    assert_ne!(
+        normal_top_left, normal_bottom_left,
+        "the fixture must distinguish the two corners"
+    );
+    assert_eq!(
+        rotated_top_left, normal_bottom_left,
+        "rotated top-left must sample the stored bottom-left"
+    );
+}
+
+#[test]
+fn texture_array_rotation_handles_a_non_square_layer() {
+    fn render(padding: u32, tile_bounds: Size<DevicePixels>) -> Vec<u8> {
+        let Some(mut harness) = Harness::new() else {
+            return Vec::new();
+        };
+        let id = TextureArrayId::from_atlas_texture_id(AtlasTextureId {
+            index: 0xD000_0000 + 4_244,
+            kind: AtlasTextureKind::Polychrome,
+        })
+        .expect("array id");
+        let array_size = device_size(4, 8);
+        if harness
+            .texture_arrays
+            .create_texture(id, array_size, 1, TextureArrayFormat::Bc7RgbaUnorm)
+            .is_err()
+        {
+            return Vec::new();
+        }
+        harness
+            .texture_arrays
+            .upload_layer(id, 0, &ROTATION_FIXTURE[..32])
+            .expect("layer");
+        let mut scene = Scene::default();
+        scene.insert_primitive(PolychromeSprite {
+            order: 0,
+            pad: 1,
+            grayscale: false.into(),
+            opacity: 1.,
+            bounds: sp(0., 0., 32., 16.),
+            content_mask: no_mask(),
+            corner_radii: Corners::default(),
+            tile: AtlasTile {
+                texture_id: id.atlas_texture_id(),
+                tile_id: TileId(0),
+                padding,
+                bounds: Bounds {
+                    origin: point(DevicePixels(0), DevicePixels(0)),
+                    size: tile_bounds,
+                },
+            },
+        });
+        harness.render(
+            &scene,
+            gpui::size(DevicePixels(32), DevicePixels(16)),
+            Rgba {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 255.0,
+            },
+        )
+    }
+
+    let normal = render(0, device_size(4, 8));
+    let rotated = render(1, device_size(8, 4));
+    if normal.is_empty() || rotated.is_empty() {
+        return;
+    }
+    let normal_top_left = pixel(&normal, 32, 8, 4);
+    let normal_bottom_left = pixel(&normal, 32, 8, 12);
+    let rotated_top_left = pixel(&rotated, 32, 8, 4);
+    assert_ne!(
+        normal_top_left, normal_bottom_left,
+        "the non-square fixture must distinguish its two blocks"
+    );
+    assert_eq!(
+        rotated_top_left, normal_bottom_left,
+        "a non-square rotated layer must map display top-left to stored bottom-left"
+    );
 }

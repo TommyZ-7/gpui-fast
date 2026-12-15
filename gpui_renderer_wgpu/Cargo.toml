@@ -36,7 +36,6 @@ tiny-skia = "0.12"
 default-features = false
 package = "gpui-fast"
 version = "^0.1.23"
-path = "../gpui"
 
 [dependencies.anyhow]
 version = "1.0.86"
@@ -118,3 +117,6 @@ features = ["webgl"]
 
 [lints.rust.unexpected_cfgs]
 level = "allow"
+
+[dev-dependencies]
+naga = { version = "31.0.1", features = ["wgsl-in"] }

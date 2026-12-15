@@ -172,6 +172,7 @@ pub(crate) fn draw_group(
             device: target.device,
             device_context: context,
             atlas: target.atlas,
+            texture_arrays: target.texture_arrays,
             globals: target.globals,
             // The content is drawn at the group's depth, no pre-pass.
             depth_scale: None,

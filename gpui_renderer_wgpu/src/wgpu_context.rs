@@ -13,6 +13,7 @@ use wgpu::TextureFormat;
 #[derive(Clone)]
 pub struct WgpuContext {
     pub(crate) fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore,
+    pub(crate) fast_texture_arrays: Arc<crate::fast::texture_arrays::TextureArrayStore>,
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
     pub device: Arc<wgpu::Device>,
@@ -302,17 +303,21 @@ impl WgpuContext {
             adapter.get_info().backend
         );
         let backend = WgpuBackend::Native(adapter.get_info().backend);
+        let device = Arc::new(device);
+        let queue = Arc::new(queue);
+        let fast_texture_arrays = crate::fast::texture_arrays::init(&device, &queue, true);
 
         Self {
             instance,
             adapter,
-            device: Arc::new(device),
-            queue: Arc::new(queue),
+            device,
+            queue,
             backend,
             dual_source_blending,
             color_texture_format,
             errors,
             fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore::default(),
+            fast_texture_arrays,
         }
     }
 
@@ -415,16 +420,20 @@ impl WgpuContext {
             device.limits(),
         );
 
+        let device = Arc::new(device);
+        let queue = Arc::new(queue);
+        let fast_texture_arrays = crate::fast::texture_arrays::init(&device, &queue, true);
         let context = Self {
             instance,
             adapter,
-            device: Arc::new(device),
-            queue: Arc::new(queue),
+            device,
+            queue,
             backend,
             dual_source_blending,
             color_texture_format,
             errors,
             fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore::default(),
+            fast_texture_arrays,
         };
         Ok(PreparedWebGraphics { context, surface })
     }
@@ -437,6 +446,12 @@ impl WgpuContext {
             .contains(wgpu::Features::DUAL_SOURCE_BLENDING);
 
         let mut required_features = wgpu::Features::empty();
+        if adapter
+            .features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+        {
+            required_features |= wgpu::Features::TEXTURE_COMPRESSION_BC;
+        }
         // Lets benchmarks measure frames on the GPU when the adapter supports it.
         #[cfg(feature = "bench-support")]
         {
@@ -458,9 +473,15 @@ impl WgpuContext {
         } else {
             wgpu::Limits::downlevel_defaults()
         };
-        let required_limits = base_limits
+        let mut required_limits = base_limits
             .using_resolution(adapter.limits())
             .using_alignment(adapter.limits());
+        // The thumbnail cache uses a fixed 512-layer array. Raise the limit
+        // when the adapter can provide it; the texture-array store reports a
+        // clear error when the adapter cannot.
+        if adapter.limits().max_texture_array_layers >= 512 {
+            required_limits.max_texture_array_layers = 512;
+        }
 
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {

@@ -78,6 +78,7 @@ pub(crate) struct Target<'a> {
     pub(crate) device: &'a ID3D11Device,
     pub(crate) device_context: &'a ID3D11DeviceContext,
     pub(crate) atlas: &'a DirectXAtlas,
+    pub(crate) texture_arrays: &'a crate::fast::texture_arrays::TextureArrayStore,
     pub(crate) globals: &'a DirectXGlobalElements,
     /// The quad depth scale of a scene drawn with the depth buffer and the
     /// opaque pre-pass, as `DirectXRenderer::render`; `None` for targets
@@ -104,6 +105,7 @@ pub(crate) fn draw_batches(renderer: &mut DirectXRenderer, scene: &Scene) -> Res
         device: &devices.device,
         device_context: &devices.device_context,
         atlas: &renderer.atlas,
+        texture_arrays: &renderer.texture_arrays,
         globals: &renderer.globals,
         depth_scale: Some(gpui::quad_depth_scale(scene.quads.len())),
     };
@@ -145,8 +147,7 @@ pub(crate) fn upload(
         pipeline.update_buffer(device, context, &scene.subpixel_sprites)?;
     }
     if !scene.polychrome_sprites.is_empty() {
-        let pipeline = &mut pipelines.poly_sprites;
-        pipeline.update_buffer(device, context, &scene.polychrome_sprites)?;
+        pipelines.update_polychrome_sprites(device, context, &scene.polychrome_sprites)?;
     }
     Ok(())
 }
@@ -393,6 +394,28 @@ pub(crate) fn draw_scene_masked(
                 }
             }
             PrimitiveBatch::PolychromeSprites { texture_id, range }
+                if gpui::TextureArrayId::from_atlas_texture_id(texture_id).is_some() =>
+            {
+                let Some(array_id) = gpui::TextureArrayId::from_atlas_texture_id(texture_id) else {
+                    continue;
+                };
+                let Some(view) = target.texture_arrays.view(array_id) else {
+                    continue;
+                };
+                let pipeline = &pipelines.poly_array_sprites;
+                if occlusion.is_empty() {
+                    draw.instances_array(pipeline, range.start, range.len(), Some(&view))
+                } else {
+                    crate::fast::occlusion::visible_runs(range, |i| {
+                        occlusion.hides_sprite(&scene.polychrome_sprites[i])
+                    })
+                    .into_iter()
+                    .try_for_each(|run| {
+                        draw.instances_array(pipeline, run.start, run.len(), Some(&view))
+                    })
+                }
+            }
+            PrimitiveBatch::PolychromeSprites { texture_id, range }
                 if composite::is_layer_texture(texture_id) =>
             {
                 let sprites = &scene.polychrome_sprites;
@@ -473,6 +496,34 @@ impl Draw<'_> {
         if let Some(texture) = texture {
             self.state.set_texture(context, texture, self.sampler);
         }
+        unsafe { context.DrawInstanced(4, instance_count as u32, 0, 0) };
+        Ok(())
+    }
+
+    /// Draws texture-array sprites, binding the array SRV at slot 6 as the
+    /// array entry points declare it.
+    fn instances_array<T>(
+        &mut self,
+        pipeline: &PipelineState<T>,
+        first_instance: usize,
+        instance_count: usize,
+        texture: Option<&ID3D11ShaderResourceView>,
+    ) -> Result<()> {
+        if instance_count == 0 {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            first_instance + instance_count <= pipeline.instances.capacity,
+            "DirectX instance range exceeds the {} buffer",
+            pipeline.instances.label
+        );
+        let context = self.device_context;
+        self.state
+            .set_batch_start(context, self.batch_params, first_instance as u32)?;
+        self.state
+            .set_pipeline(context, pipeline, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        self.state
+            .set_texture_array(context, &texture.cloned(), self.sampler);
         unsafe { context.DrawInstanced(4, instance_count as u32, 0, 0) };
         Ok(())
     }

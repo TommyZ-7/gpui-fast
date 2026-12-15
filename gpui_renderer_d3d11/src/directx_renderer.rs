@@ -9,7 +9,8 @@ use anyhow::{Context, Result};
 use gpui::{
     AtlasTextureId, DevicePixels, GpuSpecs, MonochromeSprite, PaintSurface, PaintedPath, PathCurve,
     PathPaint, PathTile, PlatformAtlas, PolychromeSprite, PrimitiveBatch, Quad, Scene, Shadow,
-    Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth, quad_depth_scale,
+    Size, SubpixelSprite, TextureArrayId, Underline, WindowBackgroundAppearance, quad_depth,
+    quad_depth_scale,
 };
 use gpui_util::ResultExt;
 #[cfg(any(test, feature = "headless-renderer"))]
@@ -103,6 +104,7 @@ pub struct D3D11Renderer {
     pub(crate) resources: Option<DirectXResources>,
     pub(crate) globals: DirectXGlobalElements,
     pub(crate) pipelines: DirectXRenderPipelines,
+    pub(crate) texture_arrays: Arc<crate::fast::texture_arrays::TextureArrayStore>,
     pub(crate) direct_composition: Option<DirectComposition>,
     pub(crate) font_rendering_params: FontRenderingParams,
     pub(crate) invalidate_devices: Arc<AtomicBool>,
@@ -157,6 +159,7 @@ pub(crate) struct DirectXRenderPipelines {
     pub(crate) mono_sprites: PipelineState<MonochromeSprite>,
     pub(crate) subpixel_sprites: PipelineState<SubpixelSprite>,
     pub(crate) poly_sprites: PipelineState<PolychromeSprite>,
+    pub(crate) poly_array_sprites: PipelineState<PolychromeSprite>,
 }
 
 pub(crate) struct DirectXGlobalElements {
@@ -197,6 +200,7 @@ impl DirectXRendererDevices {
             dxgi_factory,
             device,
             device_context,
+            ..
         } = directx_devices;
         let dxgi_device = if disable_direct_composition {
             None
@@ -264,6 +268,7 @@ impl D3D11Renderer {
             DirectXRendererDevices::new(directx_devices, !target.uses_direct_composition())
                 .context("Creating DirectX devices")?;
         let atlas = Arc::new(DirectXAtlas::new(&devices.device, &devices.device_context));
+        let texture_arrays = directx_devices.texture_arrays.clone();
         crate::fast::dynamic_textures::init(&devices.device, &devices.device_context);
         crate::fast::frame::set_font_params(font_rendering_params);
 
@@ -285,6 +290,7 @@ impl D3D11Renderer {
             resources: Some(resources),
             globals,
             pipelines,
+            texture_arrays,
             direct_composition,
             font_rendering_params,
             invalidate_devices,
@@ -482,6 +488,7 @@ impl D3D11Renderer {
         }
         self.devices = Some(devices);
         self.resources = Some(resources);
+        self.texture_arrays = directx_devices.texture_arrays.clone();
         self.globals = globals;
         self.pipelines = pipelines;
         self.direct_composition = direct_composition;
@@ -843,7 +850,7 @@ impl D3D11Renderer {
         }
 
         if !scene.polychrome_sprites.is_empty() {
-            self.pipelines.poly_sprites.update_buffer(
+            self.pipelines.update_polychrome_sprites(
                 &devices.device,
                 &devices.device_context,
                 &scene.polychrome_sprites,
@@ -979,6 +986,23 @@ impl D3D11Renderer {
             return Ok(());
         }
         let devices = self.devices.as_ref().context("devices missing")?;
+        if let Some(array_id) = TextureArrayId::from_atlas_texture_id(texture_id) {
+            let Some(view) = self.texture_arrays.view(array_id) else {
+                return Ok(());
+            };
+            return self.pipelines.poly_array_sprites.draw_range_with_texture_slot(
+                &devices.device_context,
+                &[Some(view)],
+                self.globals
+                    .batch_params_buffer
+                    .as_ref()
+                    .context("batch params buffer missing")?,
+                slice::from_ref(&self.globals.sampler),
+                start as u32,
+                len as u32,
+                6,
+            );
+        }
         let Some(texture_view) = self.atlas.get_texture_view(texture_id) else {
             return Ok(());
         };
@@ -1169,6 +1193,14 @@ impl DirectXRenderPipelines {
             16,
             create_blend_state(device)?,
         )?;
+        let mut poly_array_sprites = PipelineState::new(
+            device,
+            "polychrome_array_sprite_pipeline",
+            ShaderModule::PolychromeArraySprite,
+            16,
+            create_blend_state(device)?,
+        )?;
+        poly_array_sprites.share_instance_buffer(&poly_sprites);
         let opaque_quad_pipeline = OpaqueQuadPipeline::new(device)?;
 
         Ok(Self {
@@ -1182,7 +1214,20 @@ impl DirectXRenderPipelines {
             mono_sprites,
             subpixel_sprites,
             poly_sprites,
+            poly_array_sprites,
         })
+    }
+
+    /// Uploads polychrome sprites once for both pipelines that draw them.
+    pub(crate) fn update_polychrome_sprites(
+        &mut self,
+        device: &ID3D11Device,
+        device_context: &ID3D11DeviceContext,
+        sprites: &[PolychromeSprite],
+    ) -> Result<()> {
+        self.poly_sprites.update_buffer(device, device_context, sprites)?;
+        self.poly_array_sprites.share_instance_buffer(&self.poly_sprites);
+        Ok(())
     }
 }
 
@@ -1358,6 +1403,13 @@ impl<T> PipelineState<T> {
         self.instances.write(device, device_context, data)
     }
 
+    /// Makes `self` draw from `source`'s instance buffer.
+    fn share_instance_buffer(&mut self, source: &Self) {
+        self.instances.buffer = source.instances.buffer.clone();
+        self.instances.view = source.instances.view.clone();
+        self.instances.capacity = source.instances.capacity;
+    }
+
     pub(crate) fn draw_range(
         &self,
         device_context: &ID3D11DeviceContext,
@@ -1391,6 +1443,31 @@ impl<T> PipelineState<T> {
         first_instance: u32,
         instance_count: u32,
     ) -> Result<()> {
+        self.draw_range_with_texture_slot(
+            device_context,
+            texture,
+            batch_params_buffer,
+            sampler,
+            first_instance,
+            instance_count,
+            0,
+        )
+    }
+
+    /// Draws like [`Self::draw_range_with_texture`] but binds the SRV at
+    /// `slot`. Texture-array entry points declare their array at t6 so the
+    /// ordinary sprite declarations stay untouched.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_range_with_texture_slot(
+        &self,
+        device_context: &ID3D11DeviceContext,
+        texture: &[Option<ID3D11ShaderResourceView>],
+        batch_params_buffer: &ID3D11Buffer,
+        sampler: &[Option<ID3D11SamplerState>],
+        first_instance: u32,
+        instance_count: u32,
+        slot: u32,
+    ) -> Result<()> {
         self.ensure_range(first_instance, instance_count)?;
         update_batch_start(device_context, batch_params_buffer, first_instance)?;
         set_pipeline_state(
@@ -1404,12 +1481,12 @@ impl<T> PipelineState<T> {
         );
         unsafe {
             device_context.PSSetSamplers(0, Some(sampler));
-            device_context.VSSetShaderResources(0, Some(texture));
-            device_context.PSSetShaderResources(0, Some(texture));
+            device_context.VSSetShaderResources(slot, Some(texture));
+            device_context.PSSetShaderResources(slot, Some(texture));
             device_context.DrawInstanced(4, instance_count, 0, 0);
             let unbound = [None];
-            device_context.VSSetShaderResources(0, Some(&unbound));
-            device_context.PSSetShaderResources(0, Some(&unbound));
+            device_context.VSSetShaderResources(slot, Some(&unbound));
+            device_context.PSSetShaderResources(slot, Some(&unbound));
         }
         Ok(())
     }
@@ -1949,6 +2026,7 @@ pub(crate) mod shader_resources {
         MonochromeSprite,
         SubpixelSprite,
         PolychromeSprite,
+        PolychromeArraySprite,
     }
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -1992,6 +2070,12 @@ pub(crate) mod shader_resources {
             }
             (ShaderModule::PolychromeSprite, ShaderStage::Fragment) => {
                 compiled_shader!("polychrome_sprite_ps")
+            }
+            (ShaderModule::PolychromeArraySprite, ShaderStage::Vertex) => {
+                compiled_shader!("polychrome_array_sprite_vs")
+            }
+            (ShaderModule::PolychromeArraySprite, ShaderStage::Fragment) => {
+                compiled_shader!("polychrome_array_sprite_ps")
             }
         };
         // The build script emits empty placeholders when it cannot run fxc.exe.

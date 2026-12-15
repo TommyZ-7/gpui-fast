@@ -43,6 +43,7 @@ pub fn source(original: &str, alpha: &str) -> String {
         "underline_fragment",
         "monochrome_sprite_fragment",
         "polychrome_sprite_fragment",
+        "polychrome_array_sprite_fragment",
         "path_tile_fragment",
         "subpixel_sprite_fragment",
     ] {

@@ -48,6 +48,10 @@ const SUBPIXEL_WEBGL_SHADERS: &str = concat!(
     include_str!("shaders_subpixel.wgsl"),
 );
 
+/// Native-only texture-array sprite pipeline. WebGL has no compressed array
+/// textures and falls back to no array pipeline.
+const POLY_ARRAY_SHADERS: &str = include_str!("shaders_poly_array.wgsl");
+
 fn least_common_multiple(left: u64, right: u64) -> u64 {
     let mut first = left;
     let mut second = right;
@@ -132,6 +136,7 @@ pub(crate) struct WgpuPipelines {
     pub(crate) mono_sprites: wgpu::RenderPipeline,
     pub(crate) subpixel_sprites: Option<wgpu::RenderPipeline>,
     pub(crate) poly_sprites: wgpu::RenderPipeline,
+    pub(crate) poly_array_sprites: Option<wgpu::RenderPipeline>,
     #[allow(dead_code)]
     surfaces: wgpu::RenderPipeline,
     pub(crate) premultiplied_alpha: bool,
@@ -177,6 +182,7 @@ pub(crate) struct WgpuBindGroupLayouts {
     pub(crate) instances: wgpu::BindGroupLayout,
     pub(crate) path_tiles: wgpu::BindGroupLayout,
     pub(crate) texture: wgpu::BindGroupLayout,
+    pub(crate) texture_array: wgpu::BindGroupLayout,
     surfaces: wgpu::BindGroupLayout,
 }
 
@@ -215,6 +221,7 @@ struct CachedTextureBindGroup {
 
 pub(crate) struct WgpuRendererCore {
     pub(crate) fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore,
+    pub(crate) fast_texture_arrays: Arc<crate::fast::texture_arrays::TextureArrayStore>,
     pub(crate) resources: WgpuResources,
     pub(crate) atlas: Arc<WgpuAtlas>,
     pub(crate) gamma_offset: u64,
@@ -591,6 +598,7 @@ impl WgpuRendererCore {
     pub(crate) fn create_bind_group_layouts(
         device: &wgpu::Device,
         uses_texture_instance_data: bool,
+        texture_array: wgpu::BindGroupLayout,
     ) -> WgpuBindGroupLayouts {
         let globals =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -743,6 +751,7 @@ impl WgpuRendererCore {
             instances,
             path_tiles,
             texture,
+            texture_array,
             surfaces,
         }
     }
@@ -1033,6 +1042,27 @@ impl WgpuRendererCore {
             &shader_module,
         );
 
+        let poly_array_sprites = if uses_texture_instance_data {
+            None
+        } else {
+            let array_shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("gpui_poly_array_shaders"),
+                source: crate::fast::rounded_clip::shader_source(POLY_ARRAY_SHADERS),
+            });
+            Some(create_pipeline(
+                "poly_array_sprites",
+                "vs_poly_array_sprite",
+                "fs_poly_array_sprite",
+                &layouts.globals,
+                &layouts.instances,
+                Some(&layouts.texture_array),
+                wgpu::PrimitiveTopology::TriangleStrip,
+                &[Some(color_target.clone())],
+                false,
+                &array_shader_module,
+            ))
+        };
+
         let surfaces = create_pipeline(
             "surfaces",
             "vs_surface",
@@ -1055,6 +1085,7 @@ impl WgpuRendererCore {
             mono_sprites,
             subpixel_sprites,
             poly_sprites,
+            poly_array_sprites,
             surfaces,
             premultiplied_alpha,
         }
@@ -1258,8 +1289,12 @@ impl WgpuRendererCore {
         let rendering_params = RenderingParameters::new();
         let uses_texture_instance_data = context.uses_texture_instance_data();
         let dual_source_blending = context.supports_dual_source_blending();
-        let bind_group_layouts =
-            Self::create_bind_group_layouts(&device, uses_texture_instance_data);
+        let fast_texture_arrays = Arc::clone(&context.fast_texture_arrays);
+        let bind_group_layouts = Self::create_bind_group_layouts(
+            &device,
+            uses_texture_instance_data,
+            fast_texture_arrays.layout(),
+        );
         let pipelines = Self::create_pipelines(
             &device,
             &bind_group_layouts,
@@ -1377,6 +1412,7 @@ impl WgpuRendererCore {
             fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore::clone(
                 &context.fast_dynamic_textures,
             ),
+            fast_texture_arrays,
         }
     }
 

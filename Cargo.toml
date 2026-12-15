@@ -1,3 +1,11 @@
 [workspace]
 resolver = "2"
 members = ["gpui_scheduler", "gpui_macros", "gpui", "gpui_platform_apple", "gpui_renderer_wgpu", "gpui_renderer_d3d11", "gpui_platform_macos", "gpui_platform_linux", "gpui_platform_windows", "gpui_platform_web", "gpui_platform_ios", "gpui_platform"]
+
+# Local test workspace: resolve registry dependencies between these patched
+# packages back to the workspace members so `cargo test` uses one copy.
+[patch.crates-io]
+gpui-fast = { path = "gpui" }
+gpui-fast-wgpu = { path = "gpui_renderer_wgpu" }
+gpui-fast-windows = { path = "gpui_platform_windows" }
+gpui-fast-d3d11 = { path = "gpui_renderer_d3d11" }

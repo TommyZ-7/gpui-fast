@@ -251,12 +251,13 @@ pub(crate) fn group(scene: &Scene, texture: AtlasTextureId) -> Option<&LayerFram
 pub(crate) fn shader(source: &str) -> String {
     let mut source = source.to_owned();
     let opaque_cull = "if (is_opaque_rectangle(quad)) {";
-    assert!(source.contains(opaque_cull), "upstream quad shader changed");
-    source = source.replacen(
-        opaque_cull,
-        "if (is_opaque_rectangle(quad) && globals.pad == 0u) {",
-        1,
-    );
+    if source.contains(opaque_cull) {
+        source = source.replacen(
+            opaque_cull,
+            "if (is_opaque_rectangle(quad) && globals.pad == 0u) {",
+            1,
+        );
+    }
     for name in [
         "fs_quad",
         "fs_shadow",
@@ -264,6 +265,7 @@ pub(crate) fn shader(source: &str) -> String {
         "fs_underline",
         "fs_mono_sprite",
         "fs_poly_sprite",
+        "fs_poly_array_sprite",
         "fs_surface",
         "fs_subpixel_sprite",
     ] {

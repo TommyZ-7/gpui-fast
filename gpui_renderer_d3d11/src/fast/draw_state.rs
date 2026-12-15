@@ -36,6 +36,8 @@ pub(crate) struct DrawState {
     instances: Option<Option<ID3D11ShaderResourceView>>,
     /// Slot 0 of both stages: the sprite atlas texture or path texture.
     texture: Option<Option<ID3D11ShaderResourceView>>,
+    /// Slot 6 of both stages: the texture-array SRV.
+    texture_array: Option<Option<ID3D11ShaderResourceView>>,
     sampler: Option<Option<ID3D11SamplerState>>,
     /// The batch constant buffer and the first instance written to it.
     batch_start: Option<(ID3D11Buffer, u32)>,
@@ -52,6 +54,7 @@ impl DrawState {
     /// when their resource becomes a render target.
     pub(crate) fn forget_views(&mut self) {
         self.texture = None;
+        self.texture_array = None;
         self.instances = None;
     }
 
@@ -110,6 +113,27 @@ impl DrawState {
                 device_context.VSSetShaderResources(0, Some(texture_slice));
                 device_context.PSSetShaderResources(0, Some(texture_slice));
                 self.texture = Some(texture.clone());
+            }
+        }
+    }
+
+    /// Binds `sampler` to the pixel shader and `texture` to slot 6 of both stages.
+    pub(crate) fn set_texture_array(
+        &mut self,
+        device_context: &ID3D11DeviceContext,
+        texture: &Option<ID3D11ShaderResourceView>,
+        sampler: &Option<ID3D11SamplerState>,
+    ) {
+        unsafe {
+            if self.sampler.as_ref() != Some(sampler) {
+                device_context.PSSetSamplers(0, Some(std::slice::from_ref(sampler)));
+                self.sampler = Some(sampler.clone());
+            }
+            if self.texture_array.as_ref() != Some(texture) {
+                let slice = std::slice::from_ref(texture);
+                device_context.VSSetShaderResources(6, Some(slice));
+                device_context.PSSetShaderResources(6, Some(slice));
+                self.texture_array = Some(texture.clone());
             }
         }
     }

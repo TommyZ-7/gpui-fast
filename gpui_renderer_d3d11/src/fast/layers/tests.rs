@@ -794,6 +794,7 @@ struct Harness {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     atlas: DirectXAtlas,
+    texture_arrays: Arc<crate::fast::texture_arrays::TextureArrayStore>,
     globals: DirectXGlobalElements,
     pipelines: DirectXRenderPipelines,
     frame: FrameState,
@@ -812,10 +813,15 @@ impl Harness {
         let globals = DirectXGlobalElements::new(&device).ok()?;
         set_rasterizer_state(&device, &context).ok()?;
         let atlas = DirectXAtlas::new(&device, &context);
+        let texture_arrays = crate::fast::texture_arrays::TextureArrayStore::new(
+            device.clone(),
+            context.clone(),
+        );
         Some(Harness {
             device,
             context,
             atlas,
+            texture_arrays,
             globals,
             pipelines,
             frame: FrameState::default(),
@@ -851,6 +857,7 @@ impl Harness {
                 device: &self.device,
                 device_context: &self.context,
                 atlas: &self.atlas,
+                texture_arrays: &self.texture_arrays,
                 globals: &self.globals,
                 depth_scale: None,
             };
@@ -868,6 +875,7 @@ impl Harness {
             device: &self.device,
             device_context: &self.context,
             atlas: &self.atlas,
+            texture_arrays: &self.texture_arrays,
             globals: &self.globals,
             depth_scale: None,
         };
@@ -964,6 +972,7 @@ impl Harness {
             device: &self.device,
             device_context: &self.context,
             atlas: &self.atlas,
+            texture_arrays: &self.texture_arrays,
             globals: &self.globals,
             depth_scale: Some(depth_scale),
         };
@@ -1475,6 +1484,7 @@ impl crate::fast::partial::Drawer for PartialDrawer<'_> {
             device: &harness.device,
             device_context: &harness.context,
             atlas: &harness.atlas,
+            texture_arrays: &harness.texture_arrays,
             globals: &harness.globals,
             depth_scale: None,
         };
@@ -1522,6 +1532,7 @@ impl crate::fast::partial::Drawer for PartialDrawer<'_> {
             device: &harness.device,
             device_context: &harness.context,
             atlas: &harness.atlas,
+            texture_arrays: &harness.texture_arrays,
             globals: &harness.globals,
             depth_scale: None,
         };
@@ -1537,6 +1548,7 @@ impl crate::fast::partial::Drawer for PartialDrawer<'_> {
             device: &harness.device,
             device_context: &harness.context,
             atlas: &harness.atlas,
+            texture_arrays: &harness.texture_arrays,
             globals: &harness.globals,
             depth_scale: None,
         };

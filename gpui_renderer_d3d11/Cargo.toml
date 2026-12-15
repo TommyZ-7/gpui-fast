@@ -35,7 +35,6 @@ version = "0.3"
 default-features = false
 package = "gpui-fast"
 version = "^0.1.23"
-path = "../gpui"
 
 [target."cfg(target_os = \"windows\")".dependencies.gpui_util]
 package = "gpui_util"

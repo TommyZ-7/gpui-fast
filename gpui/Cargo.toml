@@ -324,3 +324,6 @@ features = ["Data_Xml_Dom", "Foundation_Numerics", "Globalization_DateTimeFormat
 
 [lints.rust.unexpected_cfgs]
 level = "allow"
+
+[dev-dependencies]
+static_assertions = "1"
