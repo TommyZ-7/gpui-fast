@@ -443,48 +443,57 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 state.animation_ix = state.animation_ix.min(self.animations.len() - 1);
                 let animation_ix = state.animation_ix;
                 let duration = self.animations[animation_ix].duration;
-
-                let elapsed = if self.animations[animation_ix].synced && !duration.is_zero() {
-                    let elapsed = now - cx.synced_animation_epoch;
-                    // Reduce modulo the duration before f32 conversion, which loses sub-second precision at scale.
-                    Duration::from_nanos((elapsed.as_nanos() % duration.as_nanos()) as u64)
-                } else {
-                    now - state.start
-                };
-                let mut delta = elapsed.as_secs_f32() / duration.as_secs_f32();
-                let mut finished = delta > 1.0;
-                let mut next_step = None;
-                if let Some(steps) = self.animations[animation_ix].steps
-                    && !duration.is_zero()
-                {
-                    // Steps rarely start on a whole nanosecond, so count them in integers.
-                    let (elapsed, duration) = (elapsed.as_nanos(), duration.as_nanos());
-                    let steps = steps.get() as u128;
-                    let step = elapsed * steps / duration;
-                    delta = (step % steps) as f32 / steps as f32;
-                    finished = self.animations[animation_ix].oneshot && step >= steps;
-                    if !finished {
-                        let starts_in = ((step + 1) * duration).div_ceil(steps) - elapsed;
-                        next_step = Some(now + Duration::from_nanos(starts_in as u64));
-                    }
-                }
-
-                let mut done = false;
-                if finished {
-                    if self.animations[animation_ix].oneshot {
-                        if animation_ix >= self.animations.len() - 1 {
-                            done = true;
-                        } else {
-                            state.start = now;
-                            state.animation_ix += 1;
-                            state.wake = None;
-                        }
-                        delta = 1.0;
+                if duration.is_zero() {
+                    // A zero-duration animation is already settled: an oneshot
+                    // renders its end state once, a repeating one its start
+                    // state once, without dividing elapsed time by zero.
+                    let delta = if self.animations[animation_ix].oneshot {
+                        1.0
                     } else {
-                        delta %= 1.0;
+                        0.0
+                    };
+                    (animation_ix, delta, true, None)
+                } else {
+                    let elapsed = if self.animations[animation_ix].synced {
+                        let elapsed = now - cx.synced_animation_epoch;
+                        // Reduce modulo the duration before f32 conversion, which loses sub-second precision at scale.
+                        Duration::from_nanos((elapsed.as_nanos() % duration.as_nanos()) as u64)
+                    } else {
+                        now - state.start
+                    };
+                    let mut delta = elapsed.as_secs_f32() / duration.as_secs_f32();
+                    let mut finished = delta > 1.0;
+                    let mut next_step = None;
+                    if let Some(steps) = self.animations[animation_ix].steps {
+                        // Steps rarely start on a whole nanosecond, so count them in integers.
+                        let (elapsed, duration) = (elapsed.as_nanos(), duration.as_nanos());
+                        let steps = steps.get() as u128;
+                        let step = elapsed * steps / duration;
+                        delta = (step % steps) as f32 / steps as f32;
+                        finished = self.animations[animation_ix].oneshot && step >= steps;
+                        if !finished {
+                            let starts_in = ((step + 1) * duration).div_ceil(steps) - elapsed;
+                            next_step = Some(now + Duration::from_nanos(starts_in as u64));
+                        }
                     }
+
+                    let mut done = false;
+                    if finished {
+                        if self.animations[animation_ix].oneshot {
+                            if animation_ix >= self.animations.len() - 1 {
+                                done = true;
+                            } else {
+                                state.start = now;
+                                state.animation_ix += 1;
+                                state.wake = None;
+                            }
+                            delta = 1.0;
+                        } else {
+                            delta %= 1.0;
+                        }
+                    }
+                    (animation_ix, delta, done, next_step)
                 }
-                (animation_ix, delta, done, next_step)
             };
             let delta = (self.animations[animation_ix].easing)(delta);
 
@@ -755,6 +764,14 @@ mod tests {
                 |element, value| element.left(value),
             )
             .child(div());
+    }
+
+    #[gpui::test]
+    fn zero_duration_animation_finishes_on_first_render(cx: &mut TestAppContext) {
+        let (deltas, window) =
+            open_test_window_with_animations(cx, vec![Animation::new(Duration::ZERO)]);
+        assert_eq!(*deltas.borrow(), vec![1.0]);
+        assert_eq!(simulate_next_frame(&window, cx), 0);
     }
 
     #[gpui::test]
